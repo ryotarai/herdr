@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Pane context menus, `herdr pane move`, and the `pane.move` socket API now move a running pane into another tab without restarting its process.
+
 ## [0.6.6] - 2026-05-31
 
 ### Added

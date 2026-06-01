@@ -3,7 +3,8 @@ use ratatui::layout::{Direction, Rect};
 
 use crate::{
     app::state::{
-        AppState, ContextMenuKind, ContextMenuState, MenuListState, Mode, NavigatorStateFilter,
+        AppState, ContextMenuKind, ContextMenuState, MenuListState, Mode, MovePaneTabTarget,
+        NavigatorStateFilter,
     },
     input::TerminalKey,
     layout::NavDirection,
@@ -626,8 +627,8 @@ pub(super) fn apply_context_menu_action(
     menu: ContextMenuState,
     idx: usize,
 ) {
-    let item = menu.items().get(idx).copied();
-    match (menu.kind, item) {
+    let item = menu.items().get(idx).cloned();
+    match (menu.kind, item.as_deref()) {
         (ContextMenuKind::GitWorkspace { ws_idx, .. }, Some("New worktree")) => {
             state.request_new_linked_worktree = Some(ws_idx);
             leave_modal(state);
@@ -720,6 +721,22 @@ pub(super) fn apply_context_menu_action(
             }
             state.mode = Mode::Terminal;
         }
+        (ContextMenuKind::Pane { pane_id, .. }, Some("Move to tab")) => {
+            if let Some((ws_idx, targets)) = move_pane_tab_targets(state, pane_id) {
+                state.context_menu = Some(ContextMenuState {
+                    kind: ContextMenuKind::MovePaneToTab {
+                        ws_idx,
+                        pane_id,
+                        targets,
+                    },
+                    x: menu.x,
+                    y: menu.y,
+                    list: MenuListState::new(0),
+                });
+            } else {
+                leave_modal(state);
+            }
+        }
         (ContextMenuKind::Pane { .. }, Some("Split vertical")) => {
             state.split_pane(terminal_runtimes, Direction::Horizontal);
             state.mode = Mode::Terminal;
@@ -741,8 +758,54 @@ pub(super) fn apply_context_menu_action(
                 };
             }
         }
+        (
+            ContextMenuKind::MovePaneToTab {
+                ws_idx,
+                pane_id,
+                targets,
+            },
+            Some(_),
+        ) => {
+            if let Some(target) = targets.get(idx) {
+                state.selected = ws_idx;
+                state.active = Some(ws_idx);
+                if state.move_pane_to_tab(
+                    ws_idx,
+                    pane_id,
+                    target.tab_idx,
+                    Direction::Horizontal,
+                    true,
+                ) {
+                    state.mode = Mode::Terminal;
+                } else {
+                    leave_modal(state);
+                }
+            } else {
+                leave_modal(state);
+            }
+        }
         _ => leave_modal(state),
     }
+}
+
+fn move_pane_tab_targets(
+    state: &AppState,
+    pane_id: crate::layout::PaneId,
+) -> Option<(usize, Vec<MovePaneTabTarget>)> {
+    let ws_idx = state.active?;
+    let workspace = state.workspaces.get(ws_idx)?;
+    let source_tab_idx = workspace.find_tab_index_for_pane(pane_id)?;
+    let targets: Vec<_> = workspace
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(tab_idx, _)| *tab_idx != source_tab_idx)
+        .map(|(tab_idx, tab)| MovePaneTabTarget {
+            tab_idx,
+            label: tab.display_name(),
+        })
+        .collect();
+    (!targets.is_empty()).then_some((ws_idx, targets))
 }
 
 pub(crate) fn handle_context_menu_key(
@@ -1287,6 +1350,7 @@ mod tests {
             kind: ContextMenuKind::Pane {
                 pane_id,
                 has_manual_label: false,
+                can_move_to_tab: false,
             },
             x: 0,
             y: 0,
@@ -1299,5 +1363,109 @@ mod tests {
         assert_eq!(state.selected, 0);
         assert_eq!(state.mode, Mode::ConfirmClose);
         assert_eq!(state.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn pane_context_menu_moves_pane_to_selected_tab() {
+        let mut state = state_with_workspaces(&["main"]);
+        let mut terminal_runtimes = crate::terminal::TerminalRuntimeRegistry::new();
+        state.active = Some(0);
+        state.selected = 0;
+        state.workspaces[0].test_add_tab(Some("review"));
+        let source_pane = state.workspaces[0].tabs[0].root_pane;
+        let target_root = state.workspaces[0].tabs[1].root_pane;
+        let moved_terminal_id = state.workspaces[0]
+            .pane_state(source_pane)
+            .unwrap()
+            .attached_terminal_id
+            .clone();
+
+        let menu = ContextMenuState {
+            kind: ContextMenuKind::Pane {
+                pane_id: source_pane,
+                has_manual_label: false,
+                can_move_to_tab: true,
+            },
+            x: 3,
+            y: 4,
+            list: MenuListState::new(0),
+        };
+        assert_eq!(
+            menu.items(),
+            vec![
+                "Rename pane",
+                "Move to tab",
+                "Split vertical",
+                "Split horizontal",
+                "Zoom",
+                "Close pane",
+            ]
+        );
+
+        apply_context_menu_action(&mut state, &mut terminal_runtimes, menu, 1);
+
+        let move_menu = state.context_menu.take().expect("move target menu");
+        assert_eq!(
+            move_menu.kind,
+            ContextMenuKind::MovePaneToTab {
+                ws_idx: 0,
+                pane_id: source_pane,
+                targets: vec![crate::app::state::MovePaneTabTarget {
+                    tab_idx: 1,
+                    label: "review".into(),
+                }],
+            }
+        );
+        assert_eq!(move_menu.items(), vec!["review"]);
+
+        apply_context_menu_action(&mut state, &mut terminal_runtimes, move_menu, 0);
+
+        assert_eq!(state.mode, Mode::Terminal);
+        assert_eq!(state.workspaces[0].tabs.len(), 1);
+        assert_eq!(state.workspaces[0].tabs[0].root_pane, target_root);
+        assert!(state.workspaces[0].tabs[0].panes.contains_key(&source_pane));
+        assert_eq!(
+            state.workspaces[0]
+                .pane_state(source_pane)
+                .unwrap()
+                .attached_terminal_id,
+            moved_terminal_id
+        );
+        assert_eq!(state.workspaces[0].active_tab, 0);
+        assert_eq!(state.workspaces[0].tabs[0].layout.focused(), source_pane);
+    }
+
+    #[test]
+    fn pane_context_menu_move_keeps_nonempty_source_tab() {
+        let mut state = state_with_workspaces(&["main"]);
+        let mut terminal_runtimes = crate::terminal::TerminalRuntimeRegistry::new();
+        state.active = Some(0);
+        state.selected = 0;
+        let moved_pane = state.workspaces[0].test_split(Direction::Horizontal);
+        let source_root = state.workspaces[0].tabs[0].root_pane;
+        state.workspaces[0].test_add_tab(Some("review"));
+        let target_root = state.workspaces[0].tabs[1].root_pane;
+        let menu = ContextMenuState {
+            kind: ContextMenuKind::Pane {
+                pane_id: moved_pane,
+                has_manual_label: false,
+                can_move_to_tab: true,
+            },
+            x: 0,
+            y: 0,
+            list: MenuListState::new(1),
+        };
+
+        apply_context_menu_action(&mut state, &mut terminal_runtimes, menu, 1);
+        let move_menu = state.context_menu.take().expect("move target menu");
+        apply_context_menu_action(&mut state, &mut terminal_runtimes, move_menu, 0);
+
+        assert_eq!(state.workspaces[0].tabs.len(), 2);
+        assert!(state.workspaces[0].tabs[0].panes.contains_key(&source_root));
+        assert!(!state.workspaces[0].tabs[0].panes.contains_key(&moved_pane));
+        assert_eq!(state.workspaces[0].tabs[1].root_pane, target_root);
+        assert!(state.workspaces[0].tabs[1].panes.contains_key(&moved_pane));
+        assert_eq!(state.workspaces[0].active_tab, 1);
+        assert_eq!(state.workspaces[0].tabs[1].layout.focused(), moved_pane);
     }
 }

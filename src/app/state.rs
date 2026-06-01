@@ -1013,7 +1013,19 @@ pub enum ContextMenuKind {
     Pane {
         pane_id: PaneId,
         has_manual_label: bool,
+        can_move_to_tab: bool,
     },
+    MovePaneToTab {
+        ws_idx: usize,
+        pane_id: PaneId,
+        targets: Vec<MovePaneTabTarget>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovePaneTabTarget {
+    pub tab_idx: usize,
+    pub label: String,
 }
 
 /// Right-click context menu state.
@@ -1025,66 +1037,78 @@ pub struct ContextMenuState {
 }
 
 impl ContextMenuState {
-    pub fn items(&self) -> &'static [&'static str] {
-        match self.kind {
-            ContextMenuKind::Workspace { .. } => &["Rename", "Close"],
+    pub fn items(&self) -> Vec<String> {
+        match &self.kind {
+            ContextMenuKind::Workspace { .. } => strings(&["Rename", "Close"]),
             ContextMenuKind::GitWorkspace {
                 is_linked_worktree: false,
                 has_worktree_children: false,
                 ..
-            } => &["Rename", "Close", "New worktree", "Open worktree..."],
+            } => strings(&["Rename", "Close", "New worktree", "Open worktree..."]),
             ContextMenuKind::GitWorkspace {
                 is_linked_worktree: true,
                 ..
-            } => &["Rename", "Close", "Delete worktree checkout..."],
+            } => strings(&["Rename", "Close", "Delete worktree checkout..."]),
             ContextMenuKind::GitWorkspace {
                 is_linked_worktree: false,
                 has_worktree_children: true,
                 collapsed: true,
                 ..
-            } => &[
+            } => strings(&[
                 "Rename",
                 "Close group",
                 "New worktree",
                 "Open worktree...",
                 "Expand",
-            ],
+            ]),
             ContextMenuKind::GitWorkspace {
                 is_linked_worktree: false,
                 has_worktree_children: true,
                 collapsed: false,
                 ..
-            } => &[
+            } => strings(&[
                 "Rename",
                 "Close group",
                 "New worktree",
                 "Open worktree...",
                 "Collapse",
-            ],
-            ContextMenuKind::Tab { .. } => &["New tab", "Rename", "Close"],
+            ]),
+            ContextMenuKind::Tab { .. } => strings(&["New tab", "Rename", "Close"]),
             ContextMenuKind::Pane {
                 has_manual_label: true,
+                can_move_to_tab,
                 ..
-            } => &[
-                "Rename pane",
-                "Clear pane name",
-                "Split vertical",
-                "Split horizontal",
-                "Zoom",
-                "Close pane",
-            ],
+            } => pane_menu_items(true, *can_move_to_tab),
             ContextMenuKind::Pane {
                 has_manual_label: false,
+                can_move_to_tab,
                 ..
-            } => &[
-                "Rename pane",
-                "Split vertical",
-                "Split horizontal",
-                "Zoom",
-                "Close pane",
-            ],
+            } => pane_menu_items(false, *can_move_to_tab),
+            ContextMenuKind::MovePaneToTab { targets, .. } => {
+                targets.iter().map(|target| target.label.clone()).collect()
+            }
         }
     }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+}
+
+fn pane_menu_items(has_manual_label: bool, can_move_to_tab: bool) -> Vec<String> {
+    let mut items = vec!["Rename pane".to_string()];
+    if has_manual_label {
+        items.push("Clear pane name".to_string());
+    }
+    if can_move_to_tab {
+        items.push("Move to tab".to_string());
+    }
+    items.extend(
+        ["Split vertical", "Split horizontal", "Zoom", "Close pane"]
+            .iter()
+            .map(|item| (*item).to_string()),
+    );
+    items
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1691,7 +1715,7 @@ mod tests {
 
         assert_eq!(
             menu.items(),
-            &["Rename", "Close", "Delete worktree checkout..."]
+            vec!["Rename", "Close", "Delete worktree checkout..."]
         );
     }
 
@@ -1711,7 +1735,7 @@ mod tests {
 
         assert_eq!(
             menu.items(),
-            &["Rename", "Close", "New worktree", "Open worktree..."]
+            vec!["Rename", "Close", "New worktree", "Open worktree..."]
         );
     }
 
@@ -1731,7 +1755,7 @@ mod tests {
 
         assert_eq!(
             menu.items(),
-            &[
+            vec![
                 "Rename",
                 "Close group",
                 "New worktree",

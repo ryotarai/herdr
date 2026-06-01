@@ -68,6 +68,8 @@ pub enum Method {
     AgentStart(AgentStartParams),
     #[serde(rename = "pane.split")]
     PaneSplit(PaneSplitParams),
+    #[serde(rename = "pane.move")]
+    PaneMove(PaneMoveParams),
     #[serde(rename = "pane.list")]
     PaneList(PaneListParams),
     #[serde(rename = "pane.get")]
@@ -269,6 +271,14 @@ pub struct PaneSplitParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default)]
+    pub focus: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneMoveParams {
+    pub pane_id: String,
+    pub target_tab_id: String,
+    #[serde(default = "default_true")]
     pub focus: bool,
 }
 
@@ -1046,6 +1056,23 @@ mod tests {
 
         let json = serde_json::to_string(&request).unwrap();
         let restored: Request = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, request);
+    }
+
+    #[test]
+    fn request_round_trips_for_pane_move() {
+        let request = Request {
+            id: "req_move".into(),
+            method: Method::PaneMove(PaneMoveParams {
+                pane_id: "w_1-1".into(),
+                target_tab_id: "w_1:2".into(),
+                focus: false,
+            }),
+        };
+
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["method"], "pane.move");
+        let restored: Request = serde_json::from_value(json).unwrap();
         assert_eq!(restored, request);
     }
 
