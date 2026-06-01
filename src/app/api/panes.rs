@@ -2,7 +2,7 @@ use bytes::Bytes;
 
 use crate::api::schema::{
     EventData, EventEnvelope, EventKind, PaneClearAgentAuthorityParams, PaneListParams,
-    PaneReadParams, PaneReadResult, PaneReleaseAgentParams, PaneRenameParams,
+    PaneMoveParams, PaneReadParams, PaneReadResult, PaneReleaseAgentParams, PaneRenameParams,
     PaneReportAgentParams, PaneReportMetadataParams, PaneSendInputParams, PaneSendKeysParams,
     PaneSendTextParams, PaneSplitParams, PaneTarget, ReadFormat, ReadSource, ResponseResult,
 };
@@ -76,6 +76,41 @@ impl App {
             event: EventKind::PaneCreated,
             data: EventData::PaneCreated { pane: pane.clone() },
         });
+
+        encode_success(id, ResponseResult::PaneInfo { pane })
+    }
+
+    pub(super) fn handle_pane_move(&mut self, id: String, params: PaneMoveParams) -> String {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some((target_ws_idx, target_tab_idx)) = self.parse_tab_id(&params.target_tab_id) else {
+            return encode_error(
+                id,
+                "tab_not_found",
+                format!("tab not found: {}", params.target_tab_id),
+            );
+        };
+        if target_ws_idx != ws_idx {
+            return encode_error(
+                id,
+                "invalid_pane_move",
+                "pane can only be moved within its current workspace",
+            );
+        }
+        if !self.state.move_pane_to_tab(
+            ws_idx,
+            pane_id,
+            target_tab_idx,
+            ratatui::layout::Direction::Horizontal,
+            params.focus,
+        ) {
+            return encode_error(id, "invalid_pane_move", "pane could not be moved");
+        }
+        self.schedule_session_save();
+        let Some(pane) = self.pane_info(ws_idx, pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
 
         encode_success(id, ResponseResult::PaneInfo { pane })
     }

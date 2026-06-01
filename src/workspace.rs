@@ -564,6 +564,51 @@ impl Workspace {
         false
     }
 
+    pub(crate) fn move_pane_to_tab(
+        &mut self,
+        pane_id: PaneId,
+        target_tab_idx: usize,
+        direction: Direction,
+    ) -> bool {
+        let Some(source_tab_idx) = self.find_tab_index_for_pane(pane_id) else {
+            return false;
+        };
+        if target_tab_idx >= self.tabs.len() || source_tab_idx == target_tab_idx {
+            return false;
+        }
+
+        let source_tab_removed = self.tabs[source_tab_idx].layout.pane_count() <= 1;
+        let moved = if source_tab_removed {
+            let mut source_tab = self.tabs.remove(source_tab_idx);
+            let Some(state) = source_tab.panes.remove(&pane_id) else {
+                self.tabs.insert(source_tab_idx, source_tab);
+                return false;
+            };
+            self.renumber_tabs();
+            crate::workspace::tab::MovedPane { pane_id, state }
+        } else {
+            let Some(moved) = self.tabs[source_tab_idx].detach_pane_for_move(pane_id) else {
+                return false;
+            };
+            moved
+        };
+
+        let adjusted_target_idx = if source_tab_removed && source_tab_idx < target_tab_idx {
+            target_tab_idx - 1
+        } else {
+            target_tab_idx
+        };
+        let Some(target_tab) = self.tabs.get_mut(adjusted_target_idx) else {
+            return false;
+        };
+        if !target_tab.attach_moved_pane(moved, direction) {
+            return false;
+        }
+        self.active_tab = adjusted_target_idx;
+        self.renumber_tabs();
+        true
+    }
+
     pub fn public_pane_number(&self, pane_id: PaneId) -> Option<usize> {
         self.public_pane_numbers.get(&pane_id).copied()
     }

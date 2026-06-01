@@ -116,11 +116,20 @@ impl TileLayout {
     /// Split the focused pane. Returns the new pane's id.
     pub fn split_focused(&mut self, direction: Direction) -> PaneId {
         let new_id = PaneId::alloc();
+        self.split_focused_existing(direction, new_id);
+        new_id
+    }
+
+    /// Split the focused pane and place an existing pane id in the new slot.
+    pub fn split_focused_existing(&mut self, direction: Direction, pane_id: PaneId) -> bool {
+        if self.pane_ids().contains(&pane_id) {
+            return false;
+        }
         let placeholder = PaneId::from_raw(0);
         let old = std::mem::replace(&mut self.root, Node::Pane(placeholder));
-        self.root = split_at(old, self.focus, direction, new_id);
-        self.focus = new_id;
-        new_id
+        self.root = split_at(old, self.focus, direction, pane_id);
+        self.focus = pane_id;
+        true
     }
 
     /// Close the focused pane. Returns false if it's the last pane.

@@ -2308,6 +2308,65 @@ fn wait_output_matches_recent_unwrapped_text() {
 }
 
 #[test]
+fn moving_pane_to_tab_preserves_running_pane() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("herdr.sock");
+
+    let herdr = spawn_herdr(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let created = run_cli(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    assert!(created.status.success());
+
+    let split = run_cli(
+        &socket_path,
+        &["pane", "split", "1-1", "--direction", "right"],
+    );
+    assert!(split.status.success());
+    let split_json: serde_json::Value = serde_json::from_slice(&split.stdout).unwrap();
+    let pane_id = split_json["result"]["pane"]["pane_id"].as_str().unwrap();
+
+    let tab = run_cli(
+        &socket_path,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "1",
+            "--label",
+            "review",
+            "--no-focus",
+        ],
+    );
+    assert!(tab.status.success());
+    let tab_json: serde_json::Value = serde_json::from_slice(&tab.stdout).unwrap();
+    let tab_id = tab_json["result"]["tab"]["tab_id"].as_str().unwrap();
+
+    let moved = run_cli(&socket_path, &["pane", "move", pane_id, "--tab", tab_id]);
+    assert!(
+        moved.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    let moved_json: serde_json::Value = serde_json::from_slice(&moved.stdout).unwrap();
+    assert_eq!(moved_json["result"]["pane"]["pane_id"], pane_id);
+    assert_eq!(moved_json["result"]["pane"]["tab_id"], tab_id);
+    assert_eq!(moved_json["result"]["pane"]["focused"], true);
+
+    let fetched = run_cli(&socket_path, &["pane", "get", pane_id]);
+    assert!(fetched.status.success());
+    let fetched_json: serde_json::Value = serde_json::from_slice(&fetched.stdout).unwrap();
+    assert_eq!(fetched_json["result"]["pane"]["tab_id"], tab_id);
+
+    cleanup_spawned_herdr(herdr, base);
+}
+
+#[test]
 fn closing_pane_terminates_processes_inside_it() {
     let base = unique_test_dir();
     let config_home = base.join("config");

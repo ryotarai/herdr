@@ -2760,6 +2760,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pane_move_request_moves_pane_to_target_tab() {
+        let mut app = test_app();
+        let mut workspace = Workspace::test_new("api-pane-move");
+        let moved_pane = workspace.test_split(ratatui::layout::Direction::Horizontal);
+        let source_root = workspace.tabs[0].root_pane;
+        let target_tab = workspace.test_add_tab(Some("review"));
+        let target_root = workspace.tabs[target_tab].root_pane;
+        app.state.workspaces = vec![workspace];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+
+        let pane_id = app.pane_info(0, moved_pane).unwrap().pane_id;
+        let target_tab_id = app.public_tab_id(0, target_tab).unwrap();
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "req_pane_move".into(),
+            method: crate::api::schema::Method::PaneMove(crate::api::schema::PaneMoveParams {
+                pane_id: pane_id.clone(),
+                target_tab_id: target_tab_id.clone(),
+                focus: true,
+            }),
+        });
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+
+        assert_eq!(response["result"]["type"], "pane_info");
+        assert_eq!(response["result"]["pane"]["pane_id"], pane_id);
+        assert_eq!(response["result"]["pane"]["tab_id"], target_tab_id);
+        assert_eq!(response["result"]["pane"]["focused"], true);
+        assert_eq!(app.state.workspaces[0].tabs.len(), 2);
+        assert!(app.state.workspaces[0].tabs[0]
+            .panes
+            .contains_key(&source_root));
+        assert!(!app.state.workspaces[0].tabs[0]
+            .panes
+            .contains_key(&moved_pane));
+        assert_eq!(app.state.workspaces[0].tabs[1].root_pane, target_root);
+        assert!(app.state.workspaces[0].tabs[1]
+            .panes
+            .contains_key(&moved_pane));
+        assert_eq!(app.state.workspaces[0].active_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn pane_move_request_rejects_tab_in_other_workspace() {
+        let mut app = test_app();
+        let first = Workspace::test_new("one");
+        let second = Workspace::test_new("two");
+        let pane = first.tabs[0].root_pane;
+        app.state.workspaces = vec![first, second];
+        app.state.ensure_test_terminals();
+
+        let pane_id = app.pane_info(0, pane).unwrap().pane_id;
+        let target_tab_id = app.public_tab_id(1, 0).unwrap();
+
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "req_pane_move_other_ws".into(),
+            method: crate::api::schema::Method::PaneMove(crate::api::schema::PaneMoveParams {
+                pane_id,
+                target_tab_id,
+                focus: true,
+            }),
+        });
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+
+        assert_eq!(response["error"]["code"], "invalid_pane_move");
+    }
+
+    #[tokio::test]
     async fn pane_split_request_focuses_new_pane_when_requested() {
         let _guard = config_env_lock().lock().unwrap();
         let original_shell = std::env::var_os("SHELL");

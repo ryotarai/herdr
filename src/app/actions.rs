@@ -9,6 +9,7 @@ use crate::layout::{find_in_direction, NavDirection, PaneId};
 use crate::selection::Selection;
 use crate::terminal::{EffectiveStateChange, TerminalStateMutation};
 use crate::workspace::WorkspaceGitStatus;
+use ratatui::layout::Direction;
 use unicode_width::UnicodeWidthChar;
 
 use super::state::{
@@ -180,6 +181,51 @@ impl AppState {
             return true;
         }
         false
+    }
+
+    pub(crate) fn move_pane_to_tab(
+        &mut self,
+        ws_idx: usize,
+        pane_id: PaneId,
+        target_tab_idx: usize,
+        direction: Direction,
+        focus: bool,
+    ) -> bool {
+        let previous = self.current_pane_focus_target();
+        let previous_active = self.active;
+        let previous_selected = self.selected;
+        let previous_active_tab = self.workspaces.get(ws_idx).map(|ws| ws.active_tab);
+        let source_tab_removed = self
+            .workspaces
+            .get(ws_idx)
+            .and_then(|ws| {
+                let source_tab_idx = ws.find_tab_index_for_pane(pane_id)?;
+                Some(ws.tabs[source_tab_idx].layout.pane_count() <= 1)
+            })
+            .unwrap_or(false);
+        let Some(workspace) = self.workspaces.get_mut(ws_idx) else {
+            return false;
+        };
+        if !workspace.move_pane_to_tab(pane_id, target_tab_idx, direction) {
+            return false;
+        }
+        if focus {
+            self.active = Some(ws_idx);
+            self.selected = ws_idx;
+            self.record_pane_focus_change(previous, ws_idx, pane_id);
+        } else {
+            self.active = previous_active;
+            self.selected = previous_selected;
+            if let Some(previous_active_tab) = previous_active_tab {
+                if let Some(workspace) = self.workspaces.get_mut(ws_idx) {
+                    if !source_tab_removed && previous_active_tab < workspace.tabs.len() {
+                        workspace.active_tab = previous_active_tab;
+                    }
+                }
+            }
+        }
+        self.mark_session_dirty();
+        true
     }
 
     pub(crate) fn open_navigator(&mut self) {

@@ -963,10 +963,15 @@ impl AppState {
                         .and_then(|pane| self.terminals.get(&pane.attached_terminal_id))
                         .and_then(|terminal| terminal.manual_label.as_ref())
                         .is_some();
+                    let can_move_to_tab = self
+                        .active
+                        .and_then(|ws_idx| self.workspaces.get(ws_idx))
+                        .is_some_and(|ws| ws.tabs.len() > 1);
                     self.context_menu = Some(ContextMenuState {
                         kind: ContextMenuKind::Pane {
                             pane_id: info.id,
                             has_manual_label,
+                            can_move_to_tab,
                         },
                         x: mouse.column,
                         y: mouse.row,
@@ -2269,6 +2274,7 @@ mod tests {
             kind: ContextMenuKind::Pane {
                 pane_id,
                 has_manual_label: false,
+                can_move_to_tab: false,
             },
             x: 2,
             y: 2,

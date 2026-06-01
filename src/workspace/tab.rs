@@ -13,6 +13,11 @@ use crate::terminal::{TerminalId, TerminalRuntime, TerminalRuntimeRegistry, Term
 
 pub(crate) type DetachedPane = (PaneId, TerminalId);
 
+pub(crate) struct MovedPane {
+    pub pane_id: PaneId,
+    pub state: PaneState,
+}
+
 pub struct NewPane {
     pub pane_id: PaneId,
     pub terminal: TerminalState,
@@ -351,7 +356,28 @@ impl Tab {
         self.detach_pane(pane_id)
     }
 
+    pub(crate) fn detach_pane_for_move(&mut self, pane_id: PaneId) -> Option<MovedPane> {
+        self.detach_pane_state(pane_id)
+            .map(|(pane_id, state)| MovedPane { pane_id, state })
+    }
+
+    pub(crate) fn attach_moved_pane(&mut self, moved: MovedPane, direction: Direction) -> bool {
+        if self.panes.contains_key(&moved.pane_id)
+            || !self.layout.split_focused_existing(direction, moved.pane_id)
+        {
+            return false;
+        }
+        self.panes.insert(moved.pane_id, moved.state);
+        self.zoomed = false;
+        true
+    }
+
     fn detach_pane(&mut self, pane_id: PaneId) -> Option<DetachedPane> {
+        self.detach_pane_state(pane_id)
+            .map(|(pane_id, pane)| (pane_id, pane.attached_terminal_id))
+    }
+
+    fn detach_pane_state(&mut self, pane_id: PaneId) -> Option<(PaneId, PaneState)> {
         if self.layout.pane_count() <= 1 {
             return None;
         }
@@ -368,12 +394,11 @@ impl Tab {
         }
 
         let pane = self.panes.remove(&pane_id)?;
-        let terminal_id = pane.attached_terminal_id;
         self.zoomed = false;
         if let Some(next_root) = next_root {
             self.root_pane = next_root;
         }
-        Some((pane_id, terminal_id))
+        Some((pane_id, pane))
     }
 
     fn promoted_root_if_needed(&self, closing: PaneId) -> Option<PaneId> {
